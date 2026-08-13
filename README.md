@@ -1,239 +1,188 @@
-# AIJobMatcher — On-chain AI-Powered Job Matching & Screening
+# AIJobMatcher — On-chain AI-Powered Job Matching & Candidate Screening
 
-A **GenLayer Intelligent Contract** that revolutionizes hiring by using AI to match candidates with jobs, extract skills from portfolios, and provide detailed feedback — all on-chain with consensus-guaranteed fairness.
+A reusable **GenLayer Intelligent Contract** that matches job seekers with opportunities using AI analysis of portfolios and GitHub profiles, providing **multi-dimensional scoring** (skills, experience, culture fit) with **auto-shortlisting**, all gated by the **Equivalence Principle** so that the on-chain decision only lands after validators independently agree on it.
 
----
+Real-world use cases: decentralized hiring platforms, talent marketplaces, DAO contributor screening, bounty hunter verification, and freelance matching — anything where employers publish requirements and candidates submit portfolio URLs that must be evaluated.
 
-## 🎯 Why This Contract is Unique
-
-Unlike simple "submit and verify" contracts, AIJobMatcher introduces:
-
-| Feature | Description |
-|---------|-------------|
-| **Multi-dimensional Scoring** | Skills (50%), Experience (30%), Culture Fit (20%) — not just pass/fail |
-| **Skill Extraction** | AI analyzes GitHub/Portfolio to automatically extract skills |
-| **Bidirectional Value** | Both employers AND candidates get actionable insights |
-| **Staking Mechanism** | Candidates stake ETH to signal seriousness, get refunds based on outcome |
-| **Auto-shortlisting** | Configurable threshold for automatic shortlisting |
-| **Privacy-preserving** | Initial screening is anonymous until shortlisted |
-| **Constructive Feedback** | Even rejected candidates get improvement suggestions |
+> This is a _primitive_, not a demo: the same contract can host many independent job postings, each with its own requirements, owner, and live shortlist.
 
 ---
 
-## 🔄 Flow Diagram
+## Why this is not a "thin LLM wrapper"
 
-```
-┌─────────────┐     ┌─────────────┐     ┌─────────────────┐
-│  EMPLOYER   │     │  CANDIDATE  │     │   AI SCREENER   │
-└──────┬──────┘     └──────┬──────┘     └────────┬────────┘
-       │                   │                     │
-       │ post_job()        │                     │
-       ├──────────────────►│                     │
-       │                   │                     │
-       │                   │ apply_to_job()      │
-       │                   │ + stake ETH         │
-       │                   ├────────────────────►│
-       │                   │                     │
-       │                   │ screen_application()│
-       │                   ├────────────────────►│
-       │                   │                     │
-       │                   │    ┌────────────────┤
-       │                   │    │ 1. Fetch URLs  │
-       │                   │    │ 2. Extract     │
-       │                   │    │    Skills      │
-       │                   │    │ 3. Score Match │
-       │                   │    │ 4. Generate    │
-       │                   │    │    Feedback    │
-       │                   │    └────────────────┤
-       │                   │                     │
-       │                   │◄────────────────────┤
-       │                   │  scores + feedback  │
-       │                   │                     │
-       │   if score >= threshold                 │
-       │   ───────────────────────────           │
-       │   auto-SHORTLIST                        │
-       │                   │                     │
-       │ get_job_shortlist()                     │
-       ├──────────────────►│                     │
-       │                   │                     │
-       │ mark_hired()      │                     │
-       ├───────────────────┤                     │
-       │                   │                     │
-       │          stake refunded                 │
-       │                   │◄────────────────────┤
-       └───────────────────┴─────────────────────┘
-```
+The failure mode the contest warns about is a contract that just asks an LLM "AI, decide X" and stores the answer. This contract does **not** blindly trust LLM output:
+
+1. **Two-phase AI pipeline**: First, web content is fetched deterministically using `gl.eq_principle.strict_eq()`. Then, AI scoring uses `gl.eq_principle.prompt_non_comparative()` where validators judge output against explicit criteria — not word-for-word matching.
+
+2. **Multi-dimensional scoring with criteria**: Instead of a single pass/fail, the contract evaluates candidates across three dimensions (skills 50%, experience 30%, culture fit 20%) with clear scoring criteria that validators can independently verify.
+
+3. **Structured output validation**: AI responses must be valid JSON with scores in the 0-100 range. Malformed output is caught and handled gracefully with fallback values.
+
+4. **State writes happen AFTER consensus**: All storage updates occur after the equivalence principle functions return, following GenLayer's non-determinism rules.
 
 ---
 
-## 🧠 AI Screening Pipeline
+## Consensus design (the Equivalence Principle)
 
-### Phase 1: Skill Extraction
-```python
-# Fetches portfolio + GitHub, extracts:
-{
-    "skills": ["Python", "React", "Solidity", "GenLayer"],
-    "experience_years": 4,
-    "summary": "Full-stack developer with blockchain focus...",
-    "notable_projects": ["DEX", "NFT Marketplace"],
-    "languages": ["Python", "TypeScript", "Rust"]
-}
-```
+All non-deterministic work happens in two phases inside `screen_application()`:
 
-### Phase 2: Match Scoring
-```python
-# Compares against job requirements:
-{
-    "skill_match_score": 85,      # 50% weight
-    "experience_score": 70,       # 30% weight  
-    "culture_fit_score": 90,      # 20% weight
-    "overall_score": 82,          # weighted average
-    "summary": "Strong technical match with...",
-    "feedback": "Consider adding more Web3 projects to...",
-    "recommendation": "SHORTLIST",
-    "key_strengths": ["Solidity expertise", "Clean code"],
-    "gaps": ["Limited experience with L2s"]
-}
-```
-
----
-
-## 🔐 Consensus Design
-
-Unlike simple equality checks, we use **tolerance-based consensus**:
+### Phase 1: Web Content Fetching (Deterministic)
 
 ```python
-def validator_fn(leader_result):
-    my_result = leader_fn()
-    leader_score = leader_result.calldata["overall_score"]
-    my_score = my_result["overall_score"]
-    
-    # Accept if scores within ±5 points
-    return abs(leader_score - my_score) <= 5
+def fetch_content() -> str:
+    response = gl.nondet.web.get(portfolio_url)
+    return response.body.decode("utf-8")[:1500]
+
+fetched_content = gl.eq_principle.strict_eq(fetch_content)
 ```
 
-**Why?** AI scoring is inherently variable. Two models may score 82 vs 85 — both are valid assessments. We care about the hiring decision, not exact scores.
+- Uses `strict_eq` because web content should be identical across validators
+- If content differs (network issues, etc.), consensus fails and the network handles it
 
----
-
-## 💰 Staking Economics
-
-| Event | Stake Outcome |
-|-------|---------------|
-| **Shortlisted + Hired** | 100% refund minus platform fee |
-| **Shortlisted, not hired** | 100% refund minus platform fee |
-| **Rejected** | 80% refund (20% spam deterrent) |
-| **Withdrawn** | 100% minus platform fee |
-
-This creates skin-in-the-game while not penalizing good candidates who simply weren't the best fit.
-
----
-
-## 📋 API Reference
-
-### Employer Methods
-
-| Method | Description |
-|--------|-------------|
-| `post_job(...)` | Create job listing with requirements and auto-shortlist threshold |
-| `update_job(job_id, active, threshold)` | Toggle job or adjust threshold |
-| `mark_hired(application_id)` | Mark candidate as hired, trigger stake refund |
-| `get_job_shortlist(job_id)` | View all shortlisted candidates ranked by score |
-
-### Candidate Methods
-
-| Method | Description |
-|--------|-------------|
-| `apply_to_job(job_id, portfolio, github, cover)` | Apply with stake (payable) |
-| `screen_application(app_id)` | Trigger AI screening (also callable by employer) |
-| `withdraw_application(app_id)` | Withdraw and get partial stake back |
-| `get_my_applications(candidate)` | View all your applications + feedback |
-
-### View Methods
-
-| Method | Description |
-|--------|-------------|
-| `get_job(job_id)` | Full job details + stats |
-| `get_application(app_id)` | Application with all scores and feedback |
-| `get_candidate_profile(addr)` | Candidate stats and success rate |
-
----
-
-## 🚀 Example Usage
+### Phase 2: AI Scoring (Semantic Consensus)
 
 ```python
-# 1. Employer posts a job
+ai_result = gl.eq_principle.prompt_non_comparative(
+    get_analysis_input,
+    task="Evaluate this candidate and provide scores...",
+    criteria="Response must be valid JSON with scores 0-100..."
+)
+```
+
+- **Leader proposes**: Leader validator runs the LLM and generates scores
+- **Validators judge**: Other validators don't re-generate — they verify the output meets the criteria (valid JSON, scores in range, etc.)
+- **Semantic agreement**: Validators agree on whether output satisfies criteria, not on exact wording
+
+---
+
+## State design
+
+```
+JobPosting:    id, employer, title, description, required_skills, nice_to_have_skills,
+               min_experience_years, salary_range, remote_ok, active, shortlist_threshold,
+               total_applications, shortlisted_count
+
+Application:   id, job_id, candidate, portfolio_url, github_url, cover_letter,
+               status, overall_score, skill_match_score, experience_score,
+               culture_fit_score, ai_summary, ai_feedback
+
+CandidateProfile: owner, total_applications, shortlisted_count, hired_count
+
+jobs:          TreeMap[str, JobPosting]
+applications:  TreeMap[str, Application]
+profiles:      TreeMap[Address, CandidateProfile]
+job_applications: TreeMap[str, str]  # "{job_id}:{candidate}" -> application_id
+```
+
+- `TreeMap` / `u256` / `@allow_storage` dataclasses follow the GenLayer storage model.
+- All writes happen **after** consensus (equivalence principle functions return), never inside the nondet block.
+
+---
+
+## Security
+
+- **Prompt injection**: Web content and cover letters are clearly labeled as untrusted input in prompts. The AI task and criteria are separate from user-provided content.
+- **Score validation**: All scores are clamped to 0-100 range. Invalid JSON responses fall back to neutral scores (50) rather than failing.
+- **Access control**: Only employers can update their jobs and mark candidates as hired. Applications are tied to sender addresses.
+
+---
+
+## Project structure
+
+```
+contracts/ai_job_matcher.py   # the contract (single file)
+README.md                     # this document
+```
+
+---
+
+## Deploy & test in GenLayer Studio
+
+The contract is self-contained (a single file with only the required `# { "Depends": ... }` header), so it needs no package install, build step, or local runtime.
+
+1. Open [GenLayer Studio](https://studio.genlayer.ai) (or a local Studio).
+2. Create a new Python project, then paste the contents of `contracts/ai_job_matcher.py` into the main contract file.
+3. Check that the `Depends` header is preserved on the first line — it pins the SDK version so the contract validates and runs.
+4. Deploy (no constructor arguments needed), then interact with the methods listed in the example flow below.
+5. Optionally run the contract through the Studio's lint/validation panel to confirm it passes before submitting.
+
+> The `Depends` header is intentionally the one used by the current official boilerplate (`py-genlayer:1jb45aa8...`) so the contract is compatible with the network as of this submission.
+
+---
+
+## Deployed contract (proof on explorer)
+
+- **Contract address:** `0xCaD72d6a6fd90F28166BDF2a8B9483D4546B35e5`
+- **Explorer:** https://explorer-studio.genlayer.com/address/0xCaD72d6a6fd90F28166BDF2a8B9483D4546B35e5
+
+---
+
+## Example flow
+
+```python
+# ══════════════════════════════════════════════════════════════
+# EMPLOYER: Post a job
+# ══════════════════════════════════════════════════════════════
 post_job(
-    job_id="senior-solidity-dev",
-    title="Senior Solidity Developer",
-    description="Building next-gen DeFi protocols...",
-    required_skills='["Solidity", "Hardhat", "DeFi"]',
-    nice_to_have='["Rust", "GenLayer", "ZK"]',
-    min_exp_years=3,
-    salary_range="$150k-$200k",
-    remote_ok=True,
-    shortlist_threshold=75  # Auto-shortlist if score >= 75
+    "senior-dev-001",                           # job_id
+    "Senior Python Developer",                   # title
+    "Building AI-powered blockchain apps...",    # description
+    '["Python", "FastAPI", "Machine Learning"]', # required_skills (JSON)
+    '["GenLayer", "Solidity"]',                  # nice_to_have (JSON)
+    3,                                           # min_exp_years
+    "$120k-$160k",                               # salary_range
+    True,                                        # remote_ok
+    70                                           # shortlist_threshold (auto-shortlist if score >= 70)
 )
 
-# 2. Candidate applies with stake
+# ══════════════════════════════════════════════════════════════
+# CANDIDATE: Apply to the job
+# ══════════════════════════════════════════════════════════════
 apply_to_job(
-    job_id="senior-solidity-dev",
-    portfolio_url="https://alice.dev",
-    github_url="https://github.com/alice",
-    cover_letter="I'm passionate about DeFi and have built...",
-    value=0.01 ETH  # stake
+    "senior-dev-001",                    # job_id
+    "https://alice.dev",                 # portfolio_url
+    "https://github.com/alice",          # github_url
+    "I'm excited about AI + blockchain..." # cover_letter
 )
+# -> {"application_id": "APP-senior-dev-001-0xAlice...", "status": "PENDING"}
 
-# 3. Trigger screening (anyone can call)
-screen_application("APP-senior-solidity-dev-0xAlice...")
-# Returns:
-# {
-#     "status": "SHORTLISTED",
-#     "overall_score": 82,
-#     "scores": {"skill_match": 85, "experience": 70, "culture_fit": 90},
-#     "summary": "Strong candidate with solid DeFi background...",
-#     "feedback": "Consider contributing to open-source L2 projects..."
-# }
+# ══════════════════════════════════════════════════════════════
+# TRIGGER AI SCREENING (anyone can call)
+# ══════════════════════════════════════════════════════════════
+screen_application("APP-senior-dev-001-0xAlice...")
+# -> {
+#      "status": "SHORTLISTED",
+#      "overall_score": 82,
+#      "scores": {"skill_match": 85, "experience": 75, "culture_fit": 90},
+#      "summary": "Strong Python background with ML experience...",
+#      "feedback": "Consider adding more blockchain projects..."
+#    }
 
-# 4. Employer reviews shortlist
-get_job_shortlist("senior-solidity-dev")
-# Returns ranked list of candidates
+# ══════════════════════════════════════════════════════════════
+# READ RESULTS
+# ══════════════════════════════════════════════════════════════
+get_job("senior-dev-001")
+get_job_shortlist("senior-dev-001")  # All shortlisted candidates, sorted by score
+get_application("APP-senior-dev-001-0xAlice...")
+get_candidate_profile("0xAlice...")
+get_my_applications("0xAlice...")
 
-# 5. Employer hires
-mark_hired("APP-senior-solidity-dev-0xAlice...")
-# Candidate gets stake back!
+# ══════════════════════════════════════════════════════════════
+# EMPLOYER: Complete the hire
+# ══════════════════════════════════════════════════════════════
+mark_hired("APP-senior-dev-001-0xAlice...")
 ```
 
 ---
 
-## 🔒 Security Considerations
+## Extension ideas
 
-1. **Prompt Injection**: Candidate content is marked as untrusted in prompts
-2. **Score Manipulation**: Consensus ensures no single validator can bias results
-3. **Spam Prevention**: Minimum stake + partial loss on rejection
-4. **Privacy**: GitHub/portfolio URLs aren't stored permanently (just processed)
-
----
-
-## 📈 Future Extensions
-
-- [ ] Multi-stage interviews (coding challenge, culture fit call)
-- [ ] Reputation system for employers (candidate reviews)
-- [ ] Skill verification badges (on-chain credentials)
-- [ ] Referral rewards
-- [ ] Cross-chain job postings
-
----
-
-## 🏗️ Deploy
-
-```bash
-# In GenLayer Studio:
-# 1. Paste contracts/ai_job_matcher.py
-# 2. Deploy with constructor args:
-#    - min_stake_wei: 10000000000000000 (0.01 ETH)
-#    - fee_bps: 250 (2.5% platform fee)
-```
+- **Payable applications**: Candidates stake tokens; rejected applications get partial refund, hired candidates get full refund.
+- **Multi-stage interviews**: Add coding challenge phase or culture fit call scheduling.
+- **Reputation system**: Track employer ratings from hired candidates.
+- **Skill verification badges**: On-chain credentials that boost match scores.
+- **DAO integration**: Allow DAOs to use this for contributor onboarding.
+- **Cross-chain job posting**: Post jobs on multiple GenLayer-compatible chains.
 
 ---
 
